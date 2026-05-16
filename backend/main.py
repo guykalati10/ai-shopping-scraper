@@ -1,6 +1,10 @@
 from fastapi import FastAPI
 
-from scrapers.bestbuy_scraper import search_bestbuy, search_bestbuy_with_browser
+from scrapers.bestbuy_scraper import (
+    search_bestbuy,
+    search_bestbuy_with_browser,
+    search_bestbuy_with_llm,
+)
 
 
 app = FastAPI(title="AI Shopping Scraper Backend")
@@ -32,3 +36,12 @@ def test_bestbuy_browser(q: str):
 
     # FastAPI automatically converts this Python list to JSON.
     return product_titles
+
+
+@app.get("/test-bestbuy-llm")
+def test_bestbuy_llm(q: str):
+    # Temporary endpoint for testing OpenAI-powered extraction.
+    products = search_bestbuy_with_llm(q)
+
+    # FastAPI automatically converts this Python list to JSON.
+    return products

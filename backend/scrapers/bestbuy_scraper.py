@@ -1,8 +1,12 @@
+import json
+import os
 import re
 from urllib.parse import quote_plus
 
 import requests
 from bs4 import BeautifulSoup
+from dotenv import load_dotenv
+from openai import OpenAI
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
@@ -13,9 +17,16 @@ def extract_rating(rating_text):
     if not rating_text:
         return None
 
+    if isinstance(rating_text, (int, float)):
+        return float(rating_text)
+
     match = re.search(r"Rating\s+(\d+(?:\.\d+)?)\s+out of 5", rating_text)
     if match:
         return float(match.group(1))
+
+    match = re.search(r"\d+(?:\.\d+)?", str(rating_text))
+    if match:
+        return float(match.group(0))
 
     return None
 
@@ -25,11 +36,31 @@ def extract_review_count(review_text):
     if not review_text:
         return None
 
-    match = re.search(r"([\d,]+)\s+reviews", review_text)
+    if isinstance(review_text, int):
+        return review_text
+
+    match = re.search(r"([\d,]+)\s+reviews", str(review_text))
     if match:
         return int(match.group(1).replace(",", ""))
 
+    match = re.search(r"[\d,]+", str(review_text))
+    if match:
+        return int(match.group(0).replace(",", ""))
+
     return None
+
+
+def normalize_llm_product(product):
+    """Make sure every LLM product has the same final shape."""
+    return {
+        "website": "BestBuy.com",
+        "title": product.get("title"),
+        "price": product.get("price"),
+        "rating": extract_rating(product.get("rating")),
+        "review_count": extract_review_count(product.get("review_count")),
+        "status": "Success",
+        "method": "LLM",
+    }
 
 
 def search_bestbuy(query: str):
@@ -344,5 +375,177 @@ def search_bestbuy_with_browser(query: str):
             browser.close()
 
     print(f"BestBuy browser products found: {len(products)}")
+
+    return products
+
+
+def search_bestbuy_with_llm(query: str):
+    """Search BestBuy and use an LLM to extract structured product data."""
+
+    load_dotenv()
+
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        print("OPENAI_API_KEY is missing. Add it to your .env file.")
+        return []
+
+    # Build the same BestBuy search URL used by the other scrapers.
+    encoded_query = quote_plus(query)
+    url = f"https://www.bestbuy.com/site/searchpage.jsp?st={encoded_query}"
+
+    print(f"BestBuy LLM search URL: {url}")
+
+    visible_text = ""
+
+    def country_page_is_visible(page):
+        # This heading only appears on the BestBuy country selection page.
+        return page.get_by_text("Choose a country", exact=False).count() > 0
+
+    # Playwright gives the LLM rendered text instead of raw HTML.
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page(
+            user_agent=(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/125.0.0.0 Safari/537.36"
+            ),
+            locale="en-US",
+        )
+
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            print("BestBuy LLM browser page loaded")
+            print(f"BestBuy LLM current URL after initial load: {page.url}")
+
+            # Reuse the same country bypass idea as the browser scraper.
+            if country_page_is_visible(page):
+                print("BestBuy LLM country selection found")
+
+                country_click_strategies = [
+                    (
+                        "get_by_text",
+                        lambda: page.get_by_text(
+                            "United States", exact=True
+                        ).first.click(),
+                    ),
+                    (
+                        "anchor_filter",
+                        lambda: page.locator("a").filter(
+                            has_text="United States"
+                        ).first.click(),
+                    ),
+                    (
+                        "image_alt",
+                        lambda: page.locator(
+                            "img[alt*='United States']"
+                        ).first.click(),
+                    ),
+                ]
+
+                country_selection_worked = False
+                for strategy_name, click_country in country_click_strategies:
+                    try:
+                        click_country()
+                        page.wait_for_timeout(3000)
+
+                        if not country_page_is_visible(page):
+                            print(f"BestBuy LLM country strategy succeeded: {strategy_name}")
+                            country_selection_worked = True
+                            break
+
+                        print(f"BestBuy LLM country strategy did not work: {strategy_name}")
+                    except (PlaywrightError, PlaywrightTimeoutError) as error:
+                        print(f"BestBuy LLM country strategy failed: {strategy_name}")
+                        print(f"BestBuy LLM country strategy error: {error}")
+
+                if not country_selection_worked:
+                    no_splash_url = f"{url}&intl=nosplash"
+                    page.goto(no_splash_url, wait_until="domcontentloaded", timeout=30000)
+                    page.wait_for_timeout(3000)
+
+                    if not country_page_is_visible(page):
+                        print("BestBuy LLM country strategy succeeded: intl_nosplash")
+                        country_selection_worked = True
+
+                if country_selection_worked:
+                    page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                    page.wait_for_timeout(3000)
+                    print(f"BestBuy LLM current URL after second navigation: {page.url}")
+
+            # LLM extraction can survive selector changes because it reads the
+            # visible text a human would see, instead of depending on one CSS class.
+            visible_text = page.locator("body").inner_text()
+        except PlaywrightTimeoutError as error:
+            print(f"BestBuy LLM browser timeout: {error}")
+        finally:
+            browser.close()
+
+    if not visible_text:
+        print("BestBuy LLM found no visible page text.")
+        return []
+
+    # Token limits matter because models can only read a limited amount of text
+    # in one request. We keep the first part of the page so the prompt stays small.
+    limited_text = visible_text[:12000]
+
+    prompt = f"""
+Extract up to 5 BestBuy product results from the visible page text below.
+
+Return ONLY valid JSON.
+
+The JSON must be an object with this shape:
+{{
+  "products": [
+    {{
+      "title": "...",
+      "price": "...",
+      "rating": 4.8,
+      "review_count": 225
+    }}
+  ]
+}}
+
+Each product object must have:
+- title
+- price
+- rating
+- review_count
+
+Use null when a value is missing.
+
+Visible page text:
+{limited_text}
+"""
+
+    # AI extraction is flexible, but less deterministic than selectors because
+    # the model interprets text instead of following exact page rules.
+    client = OpenAI(api_key=api_key)
+    response = client.responses.create(
+        model="gpt-5-mini",
+        input=prompt,
+        text={"format": {"type": "json_object"}},
+    )
+
+    try:
+        llm_data = json.loads(response.output_text)
+    except json.JSONDecodeError as error:
+        print(f"BestBuy LLM JSON parse failed: {error}")
+        return []
+
+    if isinstance(llm_data, dict) and "products" in llm_data:
+        llm_products = llm_data["products"]
+    elif isinstance(llm_data, list):
+        llm_products = llm_data
+    else:
+        print("BestBuy LLM returned JSON, but not a product list.")
+        return []
+
+    products = []
+    for product in llm_products[:5]:
+        if isinstance(product, dict):
+            products.append(normalize_llm_product(product))
+
+    print(f"BestBuy LLM products found: {len(products)}")
 
     return products
