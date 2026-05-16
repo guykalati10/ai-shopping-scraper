@@ -17,21 +17,38 @@ def search_bestbuy(query: str):
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
             "AppleWebKit/537.36 (KHTML, like Gecko) "
             "Chrome/125.0.0.0 Safari/537.36"
-        )
+        ),
+        "Accept-Language": "en-US,en;q=0.9",
+        "Accept": (
+            "text/html,application/xhtml+xml,application/xml;q=0.9,"
+            "image/avif,image/webp,*/*;q=0.8"
+        ),
     }
 
     # Temporary debug prints for learning and checking the scraper behavior.
     print(f"BestBuy search URL: {url}")
 
-    # Send the HTTP request to BestBuy.
-    try:
-        response = requests.get(url, headers=headers, timeout=10)
-    except requests.RequestException as error:
-        print(f"BestBuy request failed: {error}")
+    # Send the HTTP request to BestBuy. Try once, then retry one more time.
+    response = None
+    for attempt_number in range(1, 3):
+        try:
+            response = requests.get(url, headers=headers, timeout=(5, 30))
+            break
+        except requests.RequestException as error:
+            print(f"Attempt {attempt_number} failed")
+            print(f"BestBuy request error: {error}")
+
+    if response is None:
         print("BestBuy products found: 0")
         return []
 
     print(f"BestBuy response status code: {response.status_code}")
+
+    # If BestBuy does not return a successful page, stop before parsing.
+    if response.status_code != 200:
+        print(f"BestBuy returned status code {response.status_code}. No products parsed.")
+        print("BestBuy products found: 0")
+        return []
 
     # Parse the returned HTML so we can search it like a document.
     soup = BeautifulSoup(response.text, "html.parser")
