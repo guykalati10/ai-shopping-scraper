@@ -72,7 +72,7 @@ def search_bestbuy(query: str):
 
 
 def search_bestbuy_with_browser(query: str):
-    """Search BestBuy with a real browser and return a list of product titles."""
+    """Search BestBuy with a real browser and return structured product data."""
 
     # Build the same BestBuy search URL used by the basic requests scraper.
     encoded_query = quote_plus(query)
@@ -80,7 +80,7 @@ def search_bestbuy_with_browser(query: str):
 
     print(f"BestBuy browser search URL: {url}")
 
-    product_titles = []
+    products = []
 
     def country_page_is_visible(page):
         # This heading only appears on the BestBuy country selection page.
@@ -235,6 +235,11 @@ def search_bestbuy_with_browser(query: str):
                 "Charging Interface",
             }
 
+            # A product card is the page section that contains one product's title,
+            # price, rating, reviews, buttons, and other details.
+            # Structured scraping is harder than scraping titles because price and
+            # rating text may live in nearby sibling elements, not inside the title.
+
             # Collect headings and keep only the ones that look like product titles.
             for heading in page.locator("h1, h2, h3, h4").all():
                 title = heading.inner_text().strip()
@@ -243,19 +248,66 @@ def search_bestbuy_with_browser(query: str):
                     continue
 
                 looks_like_product_title = title.startswith(known_brands) or " - " in title
-                if looks_like_product_title and title not in product_titles:
-                    product_titles.append(title)
+                title_already_added = any(product["title"] == title for product in products)
+                if not looks_like_product_title or title_already_added:
+                    continue
 
-            if product_titles:
-                print("BestBuy browser extracted product titles from headings")
+                # Start with missing values. We fill in what we can find.
+                product = {
+                    "title": title,
+                    "price": None,
+                    "rating": None,
+                    "review_count": None,
+                    "method": "playwright",
+                }
 
-            if not product_titles:
+                # Look for the closest result/card container around this heading.
+                product_card = heading.locator(
+                    "xpath=ancestor::*["
+                    "contains(concat(' ', normalize-space(@class), ' '), ' sku-block-content ') "
+                    "or contains(concat(' ', normalize-space(@class), ' '), ' sku-block ')"
+                    "][1]"
+                )
+
+                if product_card.count() > 0:
+                    card_text = product_card.first.inner_text()
+
+                    # Find the first visible price-looking line in the card.
+                    for line in card_text.splitlines():
+                        clean_line = line.strip()
+                        if clean_line.startswith("$") or clean_line.startswith("from $"):
+                            product["price"] = clean_line
+                            break
+
+                    # BestBuy ratings usually include this phrase.
+                    for line in card_text.splitlines():
+                        clean_line = line.strip()
+                        if "Rating" in clean_line and "out of 5 stars" in clean_line:
+                            product["rating"] = clean_line
+                            break
+
+                    # Review counts often appear as "(225 reviews)".
+                    for line in card_text.splitlines():
+                        clean_line = line.strip()
+                        if "reviews" in clean_line and "(" in clean_line and ")" in clean_line:
+                            product["review_count"] = clean_line
+                            break
+
+                products.append(product)
+
+                if len(products) == 5:
+                    break
+
+            if products:
+                print("BestBuy browser extracted structured products from headings")
+
+            if not products:
                 print("BestBuy browser found no product titles with the current selectors.")
         except PlaywrightTimeoutError as error:
             print(f"BestBuy browser timeout: {error}")
         finally:
             browser.close()
 
-    print(f"BestBuy browser products found: {len(product_titles)}")
+    print(f"BestBuy browser products found: {len(products)}")
 
-    return product_titles
+    return products
