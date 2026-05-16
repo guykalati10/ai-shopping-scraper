@@ -1,3 +1,4 @@
+import re
 from urllib.parse import quote_plus
 
 import requests
@@ -5,6 +6,30 @@ from bs4 import BeautifulSoup
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
+
+
+def extract_rating(rating_text):
+    """Convert BestBuy rating text into a float, or None if it is missing."""
+    if not rating_text:
+        return None
+
+    match = re.search(r"Rating\s+(\d+(?:\.\d+)?)\s+out of 5", rating_text)
+    if match:
+        return float(match.group(1))
+
+    return None
+
+
+def extract_review_count(review_text):
+    """Convert BestBuy review text into an integer, or None if it is missing."""
+    if not review_text:
+        return None
+
+    match = re.search(r"([\d,]+)\s+reviews", review_text)
+    if match:
+        return int(match.group(1).replace(",", ""))
+
+    return None
 
 
 def search_bestbuy(query: str):
@@ -254,11 +279,13 @@ def search_bestbuy_with_browser(query: str):
 
                 # Start with missing values. We fill in what we can find.
                 product = {
+                    "website": "BestBuy.com",
                     "title": title,
                     "price": None,
                     "rating": None,
                     "review_count": None,
-                    "method": "playwright",
+                    "method": "Browser",
+                    "status": "Success",
                 }
 
                 # Look for the closest result/card container around this heading.
@@ -271,6 +298,8 @@ def search_bestbuy_with_browser(query: str):
 
                 if product_card.count() > 0:
                     card_text = product_card.first.inner_text()
+                    rating_text = None
+                    review_count_text = None
 
                     # Find the first visible price-looking line in the card.
                     for line in card_text.splitlines():
@@ -283,15 +312,21 @@ def search_bestbuy_with_browser(query: str):
                     for line in card_text.splitlines():
                         clean_line = line.strip()
                         if "Rating" in clean_line and "out of 5 stars" in clean_line:
-                            product["rating"] = clean_line
+                            rating_text = clean_line
                             break
 
                     # Review counts often appear as "(225 reviews)".
                     for line in card_text.splitlines():
                         clean_line = line.strip()
                         if "reviews" in clean_line and "(" in clean_line and ")" in clean_line:
-                            product["review_count"] = clean_line
+                            review_count_text = clean_line
                             break
+
+                    # Convert the rating and review count into cleaner Python values.
+                    product["rating"] = extract_rating(rating_text)
+                    product["review_count"] = extract_review_count(
+                        review_count_text or rating_text
+                    )
 
                 products.append(product)
 
