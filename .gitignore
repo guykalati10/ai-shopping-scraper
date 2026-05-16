@@ -12,3 +12,7 @@ node_modules/
 # OS files
 .DS_Store
 Thumbs.db
+
+*_debug.html
+*_debug.png
+bestbuy_*.png

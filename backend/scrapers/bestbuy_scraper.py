@@ -2,6 +2,9 @@ from urllib.parse import quote_plus
 
 import requests
 from bs4 import BeautifulSoup
+from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import sync_playwright
 
 
 def search_bestbuy(query: str):
@@ -64,5 +67,195 @@ def search_bestbuy(query: str):
             product_titles.append(title)
 
     print(f"BestBuy products found: {len(product_titles)}")
+
+    return product_titles
+
+
+def search_bestbuy_with_browser(query: str):
+    """Search BestBuy with a real browser and return a list of product titles."""
+
+    # Build the same BestBuy search URL used by the basic requests scraper.
+    encoded_query = quote_plus(query)
+    url = f"https://www.bestbuy.com/site/searchpage.jsp?st={encoded_query}"
+
+    print(f"BestBuy browser search URL: {url}")
+
+    product_titles = []
+
+    def country_page_is_visible(page):
+        # This heading only appears on the BestBuy country selection page.
+        return page.get_by_text("Choose a country", exact=False).count() > 0
+
+    # Playwright opens a real Chromium browser, which can load rendered pages.
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page(
+            user_agent=(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/125.0.0.0 Safari/537.36"
+            ),
+            locale="en-US",
+        )
+
+        try:
+            # Open the search page and wait until the main page content loads.
+            page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            print("BestBuy browser page loaded")
+            print(f"BestBuy current URL after initial load: {page.url}")
+
+            # BestBuy may first show a country selection page.
+            # Try a few simple ways to click the actual United States option.
+            if country_page_is_visible(page):
+                print("BestBuy country selection found")
+
+                country_click_strategies = [
+                    (
+                        "get_by_text",
+                        lambda: page.get_by_text(
+                            "United States", exact=True
+                        ).first.click(),
+                    ),
+                    (
+                        "anchor_filter",
+                        lambda: page.locator("a").filter(
+                            has_text="United States"
+                        ).first.click(),
+                    ),
+                    (
+                        "image_alt",
+                        lambda: page.locator(
+                            "img[alt*='United States']"
+                        ).first.click(),
+                    ),
+                ]
+
+                country_selection_worked = False
+                for strategy_name, click_country in country_click_strategies:
+                    try:
+                        click_country()
+                        page.wait_for_timeout(3000)
+                        print(f"BestBuy current URL after country click: {page.url}")
+
+                        # If this text is gone, the country selection click worked.
+                        if not country_page_is_visible(page):
+                            print(f"BestBuy country strategy succeeded: {strategy_name}")
+                            country_selection_worked = True
+                            break
+
+                        print(f"BestBuy country strategy did not work: {strategy_name}")
+                    except (PlaywrightError, PlaywrightTimeoutError) as error:
+                        print(f"BestBuy country strategy failed: {strategy_name}")
+                        print(f"BestBuy country strategy error: {error}")
+
+                if not country_selection_worked:
+                    # BestBuy can keep the visible link as "#".
+                    # This URL tells BestBuy to skip the country splash page.
+                    no_splash_url = f"{url}&intl=nosplash"
+                    page.goto(no_splash_url, wait_until="domcontentloaded", timeout=30000)
+                    page.wait_for_timeout(3000)
+                    print(f"BestBuy current URL after country fix: {page.url}")
+
+                    if not country_page_is_visible(page):
+                        print("BestBuy country strategy succeeded: intl_nosplash")
+                        country_selection_worked = True
+
+                if country_selection_worked:
+                    # After selecting the country, go back to the original search URL.
+                    page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                    page.wait_for_timeout(3000)
+                    page.screenshot(path="bestbuy_after_country_fix.png", full_page=True)
+                    print(f"BestBuy current URL after second navigation: {page.url}")
+
+            # Save debug files so we can inspect what the browser actually sees.
+            page.screenshot(path="bestbuy_browser_debug.png", full_page=True)
+            with open("bestbuy_browser_debug.html", "w", encoding="utf-8") as html_file:
+                html_file.write(page.content())
+
+            # Temporary discovery logs for the modern BestBuy page structure.
+            print("First visible BestBuy link texts:")
+            visible_link_texts = []
+            for link in page.locator("a").all():
+                link_text = link.inner_text().strip()
+                if link_text:
+                    visible_link_texts.append(link_text)
+
+                if len(visible_link_texts) == 30:
+                    break
+
+            for link_text in visible_link_texts:
+                print(link_text)
+
+            print("First visible BestBuy heading texts:")
+            visible_heading_texts = []
+            for heading in page.locator("h1, h2, h3, h4").all():
+                heading_text = heading.inner_text().strip()
+                if heading_text:
+                    visible_heading_texts.append(heading_text)
+
+                if len(visible_heading_texts) == 30:
+                    break
+
+            for heading_text in visible_heading_texts:
+                print(heading_text)
+
+            # Modern BestBuy search results show product titles in heading tags.
+            known_brands = (
+                "Apple",
+                "Samsung",
+                "Lenovo",
+                "HP",
+                "Dell",
+                "ASUS",
+                "Acer",
+                "Microsoft",
+                "Sony",
+                "LG",
+            )
+
+            filter_headings = {
+                "Filters",
+                "Get it fast",
+                "Category",
+                "Price",
+                "Brand",
+                "Color",
+                "Customer Rating",
+                "Screen Size",
+                "Condition",
+                "System Memory (RAM)",
+                "Features",
+                "Internal Storage Capacity",
+                "Operating System",
+                "Inputs Outputs",
+                "Current Deals",
+                "Processor Brand",
+                "Works With",
+                "Discount",
+                "Charging Interface",
+            }
+
+            # Collect headings and keep only the ones that look like product titles.
+            for heading in page.locator("h1, h2, h3, h4").all():
+                title = heading.inner_text().strip()
+
+                if not title or title in filter_headings:
+                    continue
+
+                looks_like_product_title = title.startswith(known_brands) or " - " in title
+                if looks_like_product_title and title not in product_titles:
+                    product_titles.append(title)
+
+            if product_titles:
+                print("BestBuy browser extracted product titles from headings")
+
+            if not product_titles:
+                print("BestBuy browser found no product titles with the current selectors.")
+        except PlaywrightTimeoutError as error:
+            print(f"BestBuy browser timeout: {error}")
+        finally:
+            browser.close()
+
+    print(f"BestBuy browser products found: {len(product_titles)}")
 
     return product_titles

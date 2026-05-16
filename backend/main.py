@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 
-from scrapers.bestbuy_scraper import search_bestbuy
+from scrapers.bestbuy_scraper import search_bestbuy, search_bestbuy_with_browser
 
 
 app = FastAPI(title="AI Shopping Scraper Backend")
@@ -20,6 +20,15 @@ def health_check():
 def test_bestbuy(q: str):
     # Call the temporary BestBuy scraper prototype with the query from the URL.
     product_titles = search_bestbuy(q)
+
+    # FastAPI automatically converts this Python list to JSON.
+    return product_titles
+
+
+@app.get("/test-bestbuy-browser")
+def test_bestbuy_browser(q: str):
+    # Temporary endpoint for testing the Playwright browser scraper.
+    product_titles = search_bestbuy_with_browser(q)
 
     # FastAPI automatically converts this Python list to JSON.
     return product_titles
