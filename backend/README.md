@@ -35,5 +35,6 @@ http://127.0.0.1:8000
 
 - `GET /` returns a short running message.
 - `GET /health` returns `{"status": "ok"}`.
+- `GET /test-bestbuy?q=lenovo tablet` returns product titles from a BestBuy search page.
 
-Scraping is not implemented yet.
+This is only a small BestBuy scraper prototype. Full scraping logic is not implemented yet.
