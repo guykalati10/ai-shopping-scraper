@@ -1,6 +1,6 @@
-# ShopScout AI Backend
+# AI Shopping Scraper Backend
 
-Initial FastAPI backend setup for ShopScout AI.
+Initial FastAPI backend setup for AI Shopping Scraper.
 
 ## Setup
 
