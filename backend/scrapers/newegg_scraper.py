@@ -1,10 +1,22 @@
+import json
+import os
 from urllib.parse import quote_plus
 
 import requests
 from bs4 import BeautifulSoup
+from dotenv import load_dotenv
+from openai import OpenAI, OpenAIError
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
+
+
+LAST_NEWEGG_LLM_ERROR = None
+
+
+def get_newegg_llm_error():
+    """Return the latest Newegg LLM error message for the API endpoint."""
+    return LAST_NEWEGG_LLM_ERROR
 
 
 def build_newegg_search_url(query: str):
@@ -91,6 +103,19 @@ def parse_newegg_review_count_text(review_text):
         return int(digits)
 
     return None
+
+
+def normalize_newegg_llm_product(product):
+    """Make sure every Newegg LLM product has the same final shape."""
+    return {
+        "website": "Newegg",
+        "title": product.get("title"),
+        "price": product.get("price"),
+        "rating": parse_newegg_rating_text(product.get("rating")),
+        "review_count": parse_newegg_review_count_text(product.get("review_count")),
+        "status": "Success",
+        "method": "LLM",
+    }
 
 
 def locator_text(locator):
@@ -231,5 +256,133 @@ def scrape_newegg_browser(query: str, limit: int = 10):
             browser.close()
 
     print(f"Newegg browser products extracted: {len(products)}")
+
+    return products
+
+
+def scrape_newegg_llm(query: str):
+    """Search Newegg and use an LLM to extract structured product data."""
+
+    global LAST_NEWEGG_LLM_ERROR
+    LAST_NEWEGG_LLM_ERROR = None
+
+    load_dotenv()
+
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        LAST_NEWEGG_LLM_ERROR = "OPENAI_API_KEY is missing. Add it to your .env file."
+        print(LAST_NEWEGG_LLM_ERROR)
+        return []
+
+    url = build_newegg_search_url(query)
+    print(f"Newegg LLM search URL: {url}")
+
+    visible_text = ""
+
+    # Playwright gives the LLM rendered text instead of raw HTML.
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page(
+            user_agent=(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/125.0.0.0 Safari/537.36"
+            ),
+            locale="en-US",
+        )
+
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            print("Newegg LLM browser page loaded")
+            print(f"Newegg LLM current URL after initial load: {page.url}")
+            page.wait_for_timeout(3000)
+
+            # LLM extraction can survive selector changes because it reads the
+            # visible text a human would see, instead of depending on one CSS class.
+            visible_text = page.locator("body").inner_text()
+        except PlaywrightTimeoutError as error:
+            LAST_NEWEGG_LLM_ERROR = f"Newegg LLM browser timeout: {error}"
+            print(LAST_NEWEGG_LLM_ERROR)
+        finally:
+            browser.close()
+
+    if not visible_text:
+        LAST_NEWEGG_LLM_ERROR = "Newegg LLM found no visible page text."
+        print(LAST_NEWEGG_LLM_ERROR)
+        return []
+
+    # Token limits matter because models can only read a limited amount of text
+    # in one request. We keep the first part of the page so the prompt stays small.
+    limited_text = visible_text[:12000]
+
+    prompt = f"""
+Extract up to 5 Newegg product results from the visible page text below.
+
+Return ONLY valid JSON.
+
+The JSON must be an object with this shape:
+{{
+  "products": [
+    {{
+      "title": "...",
+      "price": "...",
+      "rating": 4.8,
+      "review_count": 225
+    }}
+  ]
+}}
+
+Each product object must have:
+- title
+- price
+- rating
+- review_count
+
+Use null when a value is missing.
+
+Visible page text:
+{limited_text}
+"""
+
+    # AI extraction is flexible, but less deterministic than selectors because
+    # the model interprets text instead of following exact page rules.
+    client = OpenAI(api_key=api_key)
+    try:
+        response = client.responses.create(
+            model="gpt-5-mini",
+            input=prompt,
+            text={"format": {"type": "json_object"}},
+        )
+    except OpenAIError as error:
+        LAST_NEWEGG_LLM_ERROR = f"Newegg OpenAI API request failed: {error}"
+        print(LAST_NEWEGG_LLM_ERROR)
+        return []
+    except Exception as error:
+        LAST_NEWEGG_LLM_ERROR = f"Newegg LLM request failed: {error}"
+        print(LAST_NEWEGG_LLM_ERROR)
+        return []
+
+    try:
+        llm_data = json.loads(response.output_text)
+    except json.JSONDecodeError as error:
+        LAST_NEWEGG_LLM_ERROR = f"Newegg LLM JSON parse failed: {error}"
+        print(LAST_NEWEGG_LLM_ERROR)
+        return []
+
+    if isinstance(llm_data, dict) and "products" in llm_data:
+        llm_products = llm_data["products"]
+    elif isinstance(llm_data, list):
+        llm_products = llm_data
+    else:
+        LAST_NEWEGG_LLM_ERROR = "Newegg LLM returned JSON, but not a product list."
+        print(LAST_NEWEGG_LLM_ERROR)
+        return []
+
+    products = []
+    for product in llm_products[:5]:
+        if isinstance(product, dict):
+            products.append(normalize_newegg_llm_product(product))
+
+    print(f"Newegg LLM products found: {len(products)}")
 
     return products

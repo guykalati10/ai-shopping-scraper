@@ -7,7 +7,12 @@ from scrapers.bestbuy_scraper import (
     search_bestbuy_with_llm,
     search_bestbuy_pipeline,
 )
-from scrapers.newegg_scraper import scrape_newegg_basic, scrape_newegg_browser
+from scrapers.newegg_scraper import (
+    get_newegg_llm_error,
+    scrape_newegg_basic,
+    scrape_newegg_browser,
+    scrape_newegg_llm,
+)
 
 
 app = FastAPI(title="AI Shopping Scraper Backend")
@@ -102,3 +107,35 @@ def test_newegg_browser(q: str):
         "count": len(products),
         "products": products,
     }
+
+
+@app.get("/test-newegg-llm")
+def test_newegg_llm(q: str):
+    # Temporary endpoint for testing OpenAI-powered Newegg extraction.
+    try:
+        products = scrape_newegg_llm(q)
+    except Exception as error:
+        print(f"Newegg LLM endpoint failed: {error}")
+        return {
+            "query": q,
+            "website": "Newegg",
+            "method": "LLM",
+            "status": "error",
+            "error": str(error),
+            "count": 0,
+            "products": [],
+        }
+
+    if not products:
+        return {
+            "query": q,
+            "website": "Newegg",
+            "method": "LLM",
+            "status": "error",
+            "error": get_newegg_llm_error() or "Newegg LLM extraction returned no products.",
+            "count": 0,
+            "products": [],
+        }
+
+    # FastAPI automatically converts this Python list to JSON.
+    return products
