@@ -6,6 +6,8 @@ from urllib.parse import quote_plus
 import requests
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
+from firecrawl import Firecrawl
+from firecrawl.v2.types import Location, ScrapeOptions
 from openai import OpenAI
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -61,6 +63,33 @@ def normalize_llm_product(product):
         "status": "Success",
         "method": "LLM",
     }
+
+
+def normalize_firecrawl_product(product):
+    """Make sure every Firecrawl product has the same final shape."""
+    return {
+        "website": "BestBuy.com",
+        "title": product.get("title"),
+        "price": product.get("price"),
+        "rating": extract_rating(product.get("rating")),
+        "review_count": extract_review_count(product.get("review_count")),
+        "status": "Success",
+        "method": "Firecrawl",
+    }
+
+
+def make_json_safe(value):
+    """Convert SDK response objects into regular Python data for JSON files."""
+    if hasattr(value, "model_dump"):
+        return value.model_dump(mode="json")
+
+    if isinstance(value, dict):
+        return {key: make_json_safe(item) for key, item in value.items()}
+
+    if isinstance(value, list):
+        return [make_json_safe(item) for item in value]
+
+    return value
 
 
 def search_bestbuy(query: str):
@@ -547,5 +576,100 @@ Visible page text:
             products.append(normalize_llm_product(product))
 
     print(f"BestBuy LLM products found: {len(products)}")
+
+    return products
+
+
+def search_bestbuy_with_firecrawl(query: str):
+    """Search BestBuy and use Firecrawl to extract structured product data."""
+
+    load_dotenv()
+
+    api_key = os.getenv("FIRECRAWL_API_KEY")
+    if not api_key or api_key == "your_firecrawl_api_key_here":
+        print("FIRECRAWL_API_KEY is missing. Add it to your .env file.")
+        return []
+
+    # Build the same BestBuy search URL used by the other scrapers.
+    encoded_query = quote_plus(query)
+    url = f"https://www.bestbuy.com/site/searchpage.jsp?st={encoded_query}"
+
+    # BestBuy often shows a country splash page. This parameter asks BestBuy to
+    # skip that page so Firecrawl can reach the actual search results.
+    firecrawl_url = f"{url}&intl=nosplash"
+
+    print(f"BestBuy Firecrawl search URL: {firecrawl_url}")
+
+    # Firecrawl is a scraping API that fetches modern websites for us and can
+    # run its own AI extraction so our code does not need page-specific selectors.
+    app = Firecrawl(api_key=api_key)
+
+    schema = {
+        "type": "object",
+        "properties": {
+            "products": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": ["string", "null"]},
+                        "price": {"type": ["string", "null"]},
+                        "rating": {"type": ["number", "string", "null"]},
+                        "review_count": {"type": ["integer", "string", "null"]},
+                    },
+                    "required": ["title", "price", "rating", "review_count"],
+                },
+            }
+        },
+        "required": ["products"],
+    }
+
+    prompt = """
+Extract up to 5 product results from this BestBuy search page.
+For each product, return title, price, rating, and review_count.
+Use null when a field is missing.
+"""
+
+    try:
+        # Firecrawl differs from browser scraping because our machine does not
+        # control Chromium directly. Firecrawl fetches the page remotely and
+        # returns cleaned or structured data, which is useful for dynamic sites.
+        response = app.extract(
+            urls=[firecrawl_url],
+            prompt=prompt,
+            schema=schema,
+            scrape_options=ScrapeOptions(
+                only_main_content=True,
+                wait_for=3000,
+                location=Location(country="US", languages=["en-US"]),
+            ),
+            timeout=120000,
+        )
+    except Exception as error:
+        print(f"BestBuy Firecrawl extraction failed: {error}")
+        return []
+
+    raw_response = make_json_safe(response)
+
+    with open("bestbuy_firecrawl_response.json", "w", encoding="utf-8") as json_file:
+        json.dump(raw_response, json_file, indent=2)
+
+    if not raw_response.get("success"):
+        print(f"BestBuy Firecrawl returned an unsuccessful response: {raw_response}")
+        return []
+
+    data = raw_response.get("data") or {}
+    firecrawl_products = data.get("products")
+
+    if not isinstance(firecrawl_products, list):
+        print("BestBuy Firecrawl response did not include a products list.")
+        return []
+
+    products = []
+    for product in firecrawl_products[:5]:
+        if isinstance(product, dict) and product.get("title"):
+            products.append(normalize_firecrawl_product(product))
+
+    print(f"BestBuy Firecrawl products found: {len(products)}")
 
     return products

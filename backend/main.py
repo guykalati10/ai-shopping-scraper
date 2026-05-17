@@ -3,6 +3,7 @@ from fastapi import FastAPI
 from scrapers.bestbuy_scraper import (
     search_bestbuy,
     search_bestbuy_with_browser,
+    search_bestbuy_with_firecrawl,
     search_bestbuy_with_llm,
 )
 
@@ -42,6 +43,15 @@ def test_bestbuy_browser(q: str):
 def test_bestbuy_llm(q: str):
     # Temporary endpoint for testing OpenAI-powered extraction.
     products = search_bestbuy_with_llm(q)
+
+    # FastAPI automatically converts this Python list to JSON.
+    return products
+
+
+@app.get("/test-bestbuy-firecrawl")
+def test_bestbuy_firecrawl(q: str):
+    # Temporary endpoint for testing Firecrawl-powered extraction.
+    products = search_bestbuy_with_firecrawl(q)
 
     # FastAPI automatically converts this Python list to JSON.
     return products
