@@ -5,6 +5,7 @@ from scrapers.bestbuy_scraper import (
     search_bestbuy_with_browser,
     search_bestbuy_with_firecrawl,
     search_bestbuy_with_llm,
+    search_bestbuy_pipeline,
 )
 
 
@@ -52,6 +53,15 @@ def test_bestbuy_llm(q: str):
 def test_bestbuy_firecrawl(q: str):
     # Temporary endpoint for testing Firecrawl-powered extraction.
     products = search_bestbuy_with_firecrawl(q)
+
+    # FastAPI automatically converts this Python list to JSON.
+    return products
+
+
+@app.get("/search-bestbuy")
+def search_bestbuy_endpoint(q: str):
+    # Main BestBuy search endpoint using the fallback pipeline.
+    products = search_bestbuy_pipeline(q)
 
     # FastAPI automatically converts this Python list to JSON.
     return products

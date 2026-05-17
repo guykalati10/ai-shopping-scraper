@@ -92,6 +92,20 @@ def make_json_safe(value):
     return value
 
 
+def is_valid_product_result(product: dict) -> bool:
+    """Check whether one product has all fields required by the assignment."""
+    if not isinstance(product, dict):
+        return False
+
+    return (
+        bool(product.get("title"))
+        and bool(product.get("price"))
+        and product.get("rating") is not None
+        and product.get("review_count") is not None
+        and product.get("status") == "Success"
+    )
+
+
 def search_bestbuy(query: str):
     """Search BestBuy and return a simple list of product titles."""
 
@@ -673,3 +687,61 @@ Use null when a field is missing.
     print(f"BestBuy Firecrawl products found: {len(products)}")
 
     return products
+
+
+def search_bestbuy_pipeline(query: str):
+    """Try all BestBuy scraping methods from simplest to strongest."""
+
+    # A fallback pipeline means we try one method first, and only move to the
+    # next method if the current one fails or returns incomplete data.
+    scraping_methods = [
+        ("Basic", search_bestbuy),
+        ("Browser", search_bestbuy_with_browser),
+        ("LLM", search_bestbuy_with_llm),
+        ("Firecrawl", search_bestbuy_with_firecrawl),
+    ]
+
+    for method_name, scraping_function in scraping_methods:
+        print(f"BestBuy pipeline trying method: {method_name}")
+
+        try:
+            products = scraping_function(query)
+        except Exception as error:
+            # One website or scraper failure should not crash the whole system.
+            # The pipeline can keep going and try the next available method.
+            print(f"BestBuy pipeline method {method_name} raised an error: {error}")
+            continue
+
+        if not products:
+            print(f"BestBuy pipeline method {method_name} returned no products.")
+            continue
+
+        valid_products = []
+        for product in products:
+            if is_valid_product_result(product):
+                valid_products.append(product)
+
+        if valid_products:
+            print(f"BestBuy pipeline method {method_name} succeeded.")
+            return valid_products
+
+        # If important fields are missing, the result is not useful enough for
+        # comparison, so we try the next method instead of returning bad data.
+        print(
+            f"BestBuy pipeline method {method_name} returned products, "
+            "but important fields were missing or invalid."
+        )
+
+    print("BestBuy pipeline failed across all methods.")
+
+    return [
+        {
+            "website": "BestBuy.com",
+            "title": None,
+            "price": None,
+            "rating": None,
+            "review_count": None,
+            "status": "Failed",
+            "method": "N/A",
+        }
+    ]
