@@ -2,6 +2,9 @@ from urllib.parse import quote_plus
 
 import requests
 from bs4 import BeautifulSoup
+from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import sync_playwright
 
 
 def build_newegg_search_url(query: str):
@@ -66,6 +69,39 @@ def extract_newegg_review_count(product_card):
     return None
 
 
+def parse_newegg_rating_text(rating_text):
+    """Convert Newegg rating text into a float when possible."""
+    if not rating_text:
+        return None
+
+    for word in rating_text.replace("+", " ").split():
+        if word.replace(".", "", 1).isdigit():
+            return float(word)
+
+    return None
+
+
+def parse_newegg_review_count_text(review_text):
+    """Convert Newegg review count text into an integer when possible."""
+    if not review_text:
+        return None
+
+    digits = "".join(character for character in review_text if character.isdigit())
+    if digits:
+        return int(digits)
+
+    return None
+
+
+def locator_text(locator):
+    """Return text from the first matching Playwright locator, or None."""
+    if locator.count() == 0:
+        return None
+
+    text = locator.first.inner_text().strip()
+    return text or None
+
+
 def scrape_newegg_basic(query: str, limit: int = 10):
     """Basic Newegg scraper using requests and BeautifulSoup only."""
     url = build_newegg_search_url(query)
@@ -117,5 +153,83 @@ def scrape_newegg_basic(query: str, limit: int = 10):
             break
 
     print(f"Newegg products extracted: {len(products)}")
+
+    return products
+
+
+def scrape_newegg_browser(query: str, limit: int = 10):
+    """Browser-based Newegg scraper using Playwright locators."""
+    url = build_newegg_search_url(query)
+    print(f"Newegg browser search URL: {url}")
+
+    products = []
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=False)
+        page = browser.new_page(
+            user_agent=(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/125.0.0.0 Safari/537.36"
+            ),
+            locale="en-US",
+        )
+
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            print("Newegg browser page loaded")
+            print(f"Newegg current URL: {page.url}")
+
+            page.wait_for_timeout(10000)
+
+            print(f"Newegg page title: {page.title()}")
+            body_text = page.locator("body").inner_text(timeout=5000)
+            print(body_text[:1000])
+
+            page.screenshot(path="newegg_browser_debug.png", full_page=True)
+            with open("newegg_browser_debug.html", "w", encoding="utf-8") as html_file:
+                html_file.write(page.content())
+
+            product_cards = page.locator(".item-cell")
+            product_card_count = product_cards.count()
+            print(f"Newegg browser product cards found: {product_card_count}")
+
+            for index in range(product_card_count):
+                product_card = product_cards.nth(index)
+
+                title = locator_text(product_card.locator(".item-title"))
+                if not title:
+                    continue
+
+                price = locator_text(product_card.locator(".price-current"))
+
+                rating_locator = product_card.locator(".item-rating")
+                rating_text = None
+                if rating_locator.count() > 0:
+                    rating_text = rating_locator.first.get_attribute("title")
+                    if not rating_text:
+                        rating_text = rating_locator.first.inner_text().strip()
+
+                review_count_text = locator_text(product_card.locator(".item-rating-num"))
+
+                product = {
+                    "website": "Newegg",
+                    "title": title,
+                    "price": price,
+                    "rating": parse_newegg_rating_text(rating_text),
+                    "review_count": parse_newegg_review_count_text(review_count_text),
+                    "status": "Success",
+                    "method": "Browser",
+                }
+                products.append(product)
+
+                if len(products) >= limit:
+                    break
+        except (PlaywrightTimeoutError, PlaywrightError) as error:
+            print(f"Newegg browser scraper failed: {error}")
+        finally:
+            browser.close()
+
+    print(f"Newegg browser products extracted: {len(products)}")
 
     return products

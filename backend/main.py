@@ -7,7 +7,7 @@ from scrapers.bestbuy_scraper import (
     search_bestbuy_with_llm,
     search_bestbuy_pipeline,
 )
-from scrapers.newegg_scraper import scrape_newegg_basic
+from scrapers.newegg_scraper import scrape_newegg_basic, scrape_newegg_browser
 
 
 app = FastAPI(title="AI Shopping Scraper Backend")
@@ -81,6 +81,24 @@ def test_newegg(q: str):
         "query": q,
         "website": "Newegg",
         "method": "Basic",
+        "count": len(products),
+        "products": products,
+    }
+
+
+@app.get("/test-newegg-browser")
+def test_newegg_browser(q: str):
+    # Temporary endpoint for testing the Playwright Newegg scraper.
+    try:
+        products = scrape_newegg_browser(q)
+    except Exception as error:
+        print(f"Newegg browser endpoint failed: {error}")
+        products = []
+
+    return {
+        "query": q,
+        "website": "Newegg",
+        "method": "Browser",
         "count": len(products),
         "products": products,
     }
