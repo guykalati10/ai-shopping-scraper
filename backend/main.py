@@ -7,6 +7,7 @@ from scrapers.bestbuy_scraper import (
     search_bestbuy_with_llm,
     search_bestbuy_pipeline,
 )
+from scrapers.newegg_scraper import scrape_newegg_basic
 
 
 app = FastAPI(title="AI Shopping Scraper Backend")
@@ -65,3 +66,21 @@ def search_bestbuy_endpoint(q: str):
 
     # FastAPI automatically converts this Python list to JSON.
     return products
+
+
+@app.get("/test-newegg")
+def test_newegg(q: str):
+    # Temporary endpoint for testing the basic Newegg scraper.
+    try:
+        products = scrape_newegg_basic(q)
+    except Exception as error:
+        print(f"Newegg basic scraper failed: {error}")
+        products = []
+
+    return {
+        "query": q,
+        "website": "Newegg",
+        "method": "Basic",
+        "count": len(products),
+        "products": products,
+    }
