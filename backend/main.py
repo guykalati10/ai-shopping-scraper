@@ -13,6 +13,7 @@ from scrapers.newegg_scraper import (
     scrape_newegg_browser,
     scrape_newegg_firecrawl,
     scrape_newegg_llm,
+    search_newegg_pipeline,
 )
 
 
@@ -146,6 +147,15 @@ def test_newegg_llm(q: str):
 def test_newegg_firecrawl(q: str):
     # Temporary endpoint for testing Firecrawl-powered Newegg extraction.
     products = scrape_newegg_firecrawl(q)
+
+    # FastAPI automatically converts this Python list to JSON.
+    return products
+
+
+@app.get("/search-newegg")
+def search_newegg_endpoint(q: str):
+    # Main Newegg search endpoint using the fallback pipeline.
+    products = search_newegg_pipeline(q)
 
     # FastAPI automatically converts this Python list to JSON.
     return products

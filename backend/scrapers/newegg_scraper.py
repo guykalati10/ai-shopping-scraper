@@ -191,6 +191,20 @@ def make_json_safe(value):
     return value
 
 
+def is_valid_newegg_product_result(product: dict) -> bool:
+    """Check whether one product has all fields required by the assignment."""
+    if not isinstance(product, dict):
+        return False
+
+    return (
+        bool(product.get("title"))
+        and bool(product.get("price"))
+        and product.get("rating") is not None
+        and product.get("review_count") is not None
+        and product.get("status") == "Success"
+    )
+
+
 def locator_text(locator):
     """Return text from the first matching Playwright locator, or None."""
     if locator.count() == 0:
@@ -558,3 +572,61 @@ Use null when a field is missing.
     print(f"Newegg Firecrawl products found: {len(products)}")
 
     return products
+
+
+def search_newegg_pipeline(query: str):
+    """Try all Newegg scraping methods from simplest to strongest."""
+
+    # A fallback pipeline means we try one method first, and only move to the
+    # next method if the current one fails or returns incomplete data.
+    scraping_methods = [
+        ("Basic", scrape_newegg_basic),
+        ("Browser", scrape_newegg_browser),
+        ("LLM", scrape_newegg_llm),
+        ("Firecrawl", scrape_newegg_firecrawl),
+    ]
+
+    for method_name, scraping_function in scraping_methods:
+        print(f"Newegg pipeline trying method: {method_name}")
+
+        try:
+            products = scraping_function(query)
+        except Exception as error:
+            # One website or scraper failure should not crash the whole system.
+            # The pipeline can keep going and try the next available method.
+            print(f"Newegg pipeline method {method_name} raised an error: {error}")
+            continue
+
+        if not products:
+            print(f"Newegg pipeline method {method_name} returned no products.")
+            continue
+
+        valid_products = []
+        for product in products:
+            if is_valid_newegg_product_result(product):
+                valid_products.append(product)
+
+        if valid_products:
+            print(f"Newegg pipeline method {method_name} succeeded.")
+            return valid_products
+
+        # If important fields are missing, the result is not useful enough for
+        # comparison, so we try the next method instead of returning bad data.
+        print(
+            f"Newegg pipeline method {method_name} returned products, "
+            "but important fields were missing or invalid."
+        )
+
+    print("Newegg pipeline failed across all methods.")
+
+    return [
+        {
+            "website": "Newegg",
+            "title": None,
+            "price": None,
+            "rating": None,
+            "review_count": None,
+            "status": "Failed",
+            "method": "N/A",
+        }
+    ]
