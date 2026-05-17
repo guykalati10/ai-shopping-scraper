@@ -5,6 +5,8 @@ from urllib.parse import quote_plus
 import requests
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
+from firecrawl import Firecrawl
+from firecrawl.v2.types import Location, ScrapeOptions
 from openai import OpenAI, OpenAIError
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -86,9 +88,23 @@ def parse_newegg_rating_text(rating_text):
     if not rating_text:
         return None
 
-    for word in rating_text.replace("+", " ").split():
+    if isinstance(rating_text, (int, float)):
+        rating = float(rating_text)
+        if 0 <= rating <= 5:
+            return rating
+        return None
+
+    text = str(rating_text).strip()
+
+    # A parenthesized number like "(6)" is Newegg's review count, not rating.
+    if text.startswith("(") and text.endswith(")"):
+        return None
+
+    for word in text.replace("+", " ").split():
         if word.replace(".", "", 1).isdigit():
-            return float(word)
+            rating = float(word)
+            if 0 <= rating <= 5:
+                return rating
 
     return None
 
@@ -98,24 +114,81 @@ def parse_newegg_review_count_text(review_text):
     if not review_text:
         return None
 
-    digits = "".join(character for character in review_text if character.isdigit())
+    if isinstance(review_text, int):
+        return review_text
+
+    if isinstance(review_text, float):
+        return int(review_text)
+
+    digits = "".join(character for character in str(review_text) if character.isdigit())
     if digits:
         return int(digits)
 
     return None
 
 
+def normalize_newegg_rating_and_reviews(rating_value, review_count_value):
+    """Keep Newegg rating/review values from being confused with each other."""
+    rating = parse_newegg_rating_text(rating_value)
+    review_count = parse_newegg_review_count_text(review_count_value)
+
+    # Firecrawl can sometimes place the review count in the rating field.
+    # If that value is greater than 5, it cannot be a valid egg rating.
+    if rating is None and review_count is None and isinstance(rating_value, (int, float)):
+        if rating_value > 5:
+            review_count = int(rating_value)
+
+    return rating, review_count
+
+
 def normalize_newegg_llm_product(product):
     """Make sure every Newegg LLM product has the same final shape."""
+    rating, review_count = normalize_newegg_rating_and_reviews(
+        product.get("rating"),
+        product.get("review_count"),
+    )
+
     return {
         "website": "Newegg",
         "title": product.get("title"),
         "price": product.get("price"),
-        "rating": parse_newegg_rating_text(product.get("rating")),
-        "review_count": parse_newegg_review_count_text(product.get("review_count")),
+        "rating": rating,
+        "review_count": review_count,
         "status": "Success",
         "method": "LLM",
     }
+
+
+def normalize_newegg_firecrawl_product(product):
+    """Make sure every Newegg Firecrawl product has the same final shape."""
+    rating, review_count = normalize_newegg_rating_and_reviews(
+        product.get("rating"),
+        product.get("review_count"),
+    )
+
+    return {
+        "website": "Newegg",
+        "title": product.get("title"),
+        "price": product.get("price"),
+        "rating": rating,
+        "review_count": review_count,
+        "status": "Success",
+        "method": "Firecrawl",
+    }
+
+
+def make_json_safe(value):
+    """Convert SDK response objects into regular Python data for JSON files."""
+    if hasattr(value, "model_dump"):
+        return value.model_dump(mode="json")
+
+    if isinstance(value, dict):
+        return {key: make_json_safe(item) for key, item in value.items()}
+
+    if isinstance(value, list):
+        return [make_json_safe(item) for item in value]
+
+    return value
 
 
 def locator_text(locator):
@@ -125,6 +198,23 @@ def locator_text(locator):
 
     text = locator.first.inner_text().strip()
     return text or None
+
+
+def extract_newegg_browser_rating(product_card):
+    """Extract rating from Newegg's egg/star visual data when available."""
+    rating_locator = product_card.locator(".item-rating")
+    if rating_locator.count() == 0:
+        return None
+
+    rating_element = rating_locator.first
+
+    for attribute_name in ("title", "aria-label", "class"):
+        attribute_value = rating_element.get_attribute(attribute_name)
+        rating = parse_newegg_rating_text(attribute_value)
+        if rating is not None:
+            return rating
+
+    return None
 
 
 def scrape_newegg_basic(query: str, limit: int = 10):
@@ -228,20 +318,13 @@ def scrape_newegg_browser(query: str, limit: int = 10):
 
                 price = locator_text(product_card.locator(".price-current"))
 
-                rating_locator = product_card.locator(".item-rating")
-                rating_text = None
-                if rating_locator.count() > 0:
-                    rating_text = rating_locator.first.get_attribute("title")
-                    if not rating_text:
-                        rating_text = rating_locator.first.inner_text().strip()
-
                 review_count_text = locator_text(product_card.locator(".item-rating-num"))
 
                 product = {
                     "website": "Newegg",
                     "title": title,
                     "price": price,
-                    "rating": parse_newegg_rating_text(rating_text),
+                    "rating": extract_newegg_browser_rating(product_card),
                     "review_count": parse_newegg_review_count_text(review_count_text),
                     "status": "Success",
                     "method": "Browser",
@@ -384,5 +467,94 @@ Visible page text:
             products.append(normalize_newegg_llm_product(product))
 
     print(f"Newegg LLM products found: {len(products)}")
+
+    return products
+
+
+def scrape_newegg_firecrawl(query: str):
+    """Search Newegg and use Firecrawl to extract structured product data."""
+
+    load_dotenv()
+
+    api_key = os.getenv("FIRECRAWL_API_KEY")
+    if not api_key or api_key == "your_firecrawl_api_key_here":
+        print("FIRECRAWL_API_KEY is missing. Add it to your .env file.")
+        return []
+
+    url = build_newegg_search_url(query)
+
+    print(f"Newegg Firecrawl search URL: {url}")
+
+    # Firecrawl is a scraping API that fetches modern websites for us and can
+    # run its own AI extraction so our code does not need page-specific selectors.
+    app = Firecrawl(api_key=api_key)
+
+    schema = {
+        "type": "object",
+        "properties": {
+            "products": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": ["string", "null"]},
+                        "price": {"type": ["string", "null"]},
+                        "rating": {"type": ["number", "string", "null"]},
+                        "review_count": {"type": ["integer", "string", "null"]},
+                    },
+                    "required": ["title", "price", "rating", "review_count"],
+                },
+            }
+        },
+        "required": ["products"],
+    }
+
+    prompt = """
+Extract up to 5 product results from this Newegg search page.
+For each product, return title, price, rating, and review_count.
+Use null when a field is missing.
+"""
+
+    try:
+        # Firecrawl differs from browser scraping because our machine does not
+        # control Chromium directly. Firecrawl fetches the page remotely and
+        # returns cleaned or structured data, which is useful for dynamic sites.
+        response = app.extract(
+            urls=[url],
+            prompt=prompt,
+            schema=schema,
+            scrape_options=ScrapeOptions(
+                only_main_content=True,
+                wait_for=3000,
+                location=Location(country="US", languages=["en-US"]),
+            ),
+            timeout=120000,
+        )
+    except Exception as error:
+        print(f"Newegg Firecrawl extraction failed: {error}")
+        return []
+
+    raw_response = make_json_safe(response)
+
+    with open("newegg_firecrawl_response.json", "w", encoding="utf-8") as json_file:
+        json.dump(raw_response, json_file, indent=2)
+
+    if not raw_response.get("success"):
+        print(f"Newegg Firecrawl returned an unsuccessful response: {raw_response}")
+        return []
+
+    data = raw_response.get("data") or {}
+    firecrawl_products = data.get("products")
+
+    if not isinstance(firecrawl_products, list):
+        print("Newegg Firecrawl response did not include a products list.")
+        return []
+
+    products = []
+    for product in firecrawl_products[:5]:
+        if isinstance(product, dict) and product.get("title"):
+            products.append(normalize_newegg_firecrawl_product(product))
+
+    print(f"Newegg Firecrawl products found: {len(products)}")
 
     return products

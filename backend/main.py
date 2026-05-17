@@ -11,6 +11,7 @@ from scrapers.newegg_scraper import (
     get_newegg_llm_error,
     scrape_newegg_basic,
     scrape_newegg_browser,
+    scrape_newegg_firecrawl,
     scrape_newegg_llm,
 )
 
@@ -136,6 +137,15 @@ def test_newegg_llm(q: str):
             "count": 0,
             "products": [],
         }
+
+    # FastAPI automatically converts this Python list to JSON.
+    return products
+
+
+@app.get("/test-newegg-firecrawl")
+def test_newegg_firecrawl(q: str):
+    # Temporary endpoint for testing Firecrawl-powered Newegg extraction.
+    products = scrape_newegg_firecrawl(q)
 
     # FastAPI automatically converts this Python list to JSON.
     return products
