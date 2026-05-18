@@ -15,6 +15,14 @@ from scrapers.newegg_scraper import (
     scrape_newegg_llm,
     search_newegg_pipeline,
 )
+from scrapers.walmart_scraper import (
+    get_walmart_llm_error,
+    scrape_walmart_basic,
+    scrape_walmart_browser,
+    scrape_walmart_firecrawl,
+    scrape_walmart_llm,
+    scrape_walmart_pipeline,
+)
 
 
 app = FastAPI(title="AI Shopping Scraper Backend")
@@ -158,4 +166,80 @@ def search_newegg_endpoint(q: str):
     products = search_newegg_pipeline(q)
 
     # FastAPI automatically converts this Python list to JSON.
+    return products
+
+
+@app.get("/test-walmart")
+def test_walmart(q: str):
+    try:
+        products = scrape_walmart_basic(q)
+    except Exception as error:
+        print(f"Walmart basic scraper failed: {error}")
+        products = []
+
+    return {
+        "query": q,
+        "website": "Walmart",
+        "method": "Basic",
+        "count": len(products),
+        "products": products,
+    }
+
+
+@app.get("/test-walmart-browser")
+def test_walmart_browser(q: str):
+    try:
+        products = scrape_walmart_browser(q)
+    except Exception as error:
+        print(f"Walmart browser endpoint failed: {error}")
+        products = []
+
+    return {
+        "query": q,
+        "website": "Walmart",
+        "method": "Browser",
+        "count": len(products),
+        "products": products,
+    }
+
+
+@app.get("/test-walmart-llm")
+def test_walmart_llm(q: str):
+    try:
+        products = scrape_walmart_llm(q)
+    except Exception as error:
+        print(f"Walmart LLM endpoint failed: {error}")
+        return {
+            "query": q,
+            "website": "Walmart",
+            "method": "LLM",
+            "status": "error",
+            "error": str(error),
+            "count": 0,
+            "products": [],
+        }
+
+    if not products:
+        return {
+            "query": q,
+            "website": "Walmart",
+            "method": "LLM",
+            "status": "error",
+            "error": get_walmart_llm_error() or "Walmart LLM extraction returned no products.",
+            "count": 0,
+            "products": [],
+        }
+
+    return products
+
+
+@app.get("/test-walmart-firecrawl")
+def test_walmart_firecrawl(q: str):
+    products = scrape_walmart_firecrawl(q)
+    return products
+
+
+@app.get("/search-walmart")
+def search_walmart_endpoint(q: str):
+    products = scrape_walmart_pipeline(q)
     return products

@@ -17,6 +17,5 @@ Thumbs.db
 *_debug.png
 bestbuy_*.png
 
-bestbuy_firecrawl_response.json
-
-newegg_firecrawl_response.json
+# Firecrawl responses
+*_firecrawl_response.json
