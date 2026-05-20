@@ -1,4 +1,5 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from scrapers.bestbuy_scraper import (
     search_bestbuy,
@@ -26,6 +27,14 @@ from scrapers.walmart_scraper import (
 
 
 app = FastAPI(title="AI Shopping Scraper Backend")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.get("/")
