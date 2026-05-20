@@ -10,6 +10,19 @@ const STORES = [
   { name: "Walmart", endpoint: "/search-walmart" },
 ];
 
+const WEBSITE_LABELS = {
+  "bestbuy.com": "BestBuy",
+  bestbuy: "BestBuy",
+  newegg: "Newegg",
+  walmart: "Walmart",
+};
+
+const WEBSITE_INITIALS = {
+  BestBuy: "BB",
+  Newegg: "NE",
+  Walmart: "WM",
+};
+
 function createFailedProduct(storeName, status = "Failed") {
   return {
     website: storeName,
@@ -61,6 +74,19 @@ function displayValue(value) {
   }
 
   return value;
+}
+
+function getWebsiteName(value) {
+  const normalizedValue = String(value || "").toLowerCase();
+  return WEBSITE_LABELS[normalizedValue] || value || "N/A";
+}
+
+function getMethodClass(method) {
+  return String(method || "unknown").toLowerCase();
+}
+
+function getStatusClass(status) {
+  return String(status || "unknown").toLowerCase();
 }
 
 export default function HomePage() {
@@ -163,7 +189,14 @@ export default function HomePage() {
             aria-label="Product name"
           />
           <button type="button" onClick={searchProducts} disabled={isLoading}>
-            {isLoading ? "Searching..." : "Find product"}
+            {isLoading ? (
+              <span className="button-content">
+                <span className="spinner" aria-hidden="true" />
+                Searching...
+              </span>
+            ) : (
+              "Find product"
+            )}
           </button>
         </div>
 
@@ -193,17 +226,30 @@ export default function HomePage() {
               {products.length > 0 ? (
                 products.map((product, index) => (
                   <tr key={`${product.website}-${product.title}-${index}`}>
-                    <td>{displayValue(product.website)}</td>
-                    <td className="title-cell">{displayValue(product.title)}</td>
+                    <td>
+                      <span className="website-cell">
+                        <span className={`website-mark ${getWebsiteName(product.website).toLowerCase()}`}>
+                          {WEBSITE_INITIALS[getWebsiteName(product.website)] || "?"}
+                        </span>
+                        {displayValue(getWebsiteName(product.website))}
+                      </span>
+                    </td>
+                    <td className="title-cell" title={product.title || ""}>
+                      <span>{displayValue(product.title)}</span>
+                    </td>
                     <td>{displayValue(product.price)}</td>
                     <td>{displayValue(product.rating)}</td>
                     <td>{displayValue(product.review_count)}</td>
                     <td>
-                      <span className={`status ${String(product.status).toLowerCase()}`}>
+                      <span className={`status ${getStatusClass(product.status)}`}>
                         {displayValue(product.status)}
                       </span>
                     </td>
-                    <td>{displayValue(product.method)}</td>
+                    <td>
+                      <span className={`method ${getMethodClass(product.method)}`}>
+                        {displayValue(product.method)}
+                      </span>
+                    </td>
                   </tr>
                 ))
               ) : (
