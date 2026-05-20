@@ -12,14 +12,15 @@ body {
 }
 
 button,
-input {
+input,
+textarea {
   font: inherit;
 }
 
 .page-shell {
   width: min(1180px, calc(100% - 32px));
   margin: 0 auto;
-  padding: 40px 0;
+  padding: 40px 0 112px;
 }
 
 .search-panel {
@@ -84,6 +85,7 @@ h1 {
   outline: 3px solid rgba(53, 99, 233, 0.15);
 }
 
+.primary-action,
 .search-row button {
   display: inline-flex;
   align-items: center;
@@ -98,9 +100,87 @@ h1 {
   font-weight: 700;
 }
 
+.primary-action {
+  width: fit-content;
+}
+
+.primary-action:disabled,
 .search-row button:disabled {
   cursor: wait;
   opacity: 0.7;
+}
+
+.gift-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.gift-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: #475569;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.gift-form input,
+.gift-form textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 0 14px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #172033;
+  font-weight: 400;
+}
+
+.gift-form input {
+  height: 46px;
+}
+
+.gift-form textarea {
+  min-height: 96px;
+  padding-top: 12px;
+  resize: vertical;
+}
+
+.gift-form input:focus,
+.gift-form textarea:focus {
+  border-color: #3563e9;
+  outline: 3px solid rgba(53, 99, 233, 0.15);
+}
+
+.gift-notes {
+  grid-column: 1 / -1;
+}
+
+.gift-summary {
+  margin-bottom: 28px;
+  padding: 22px 24px;
+  background: #ffffff;
+  border: 1px solid #dfe5ef;
+  border-radius: 8px;
+}
+
+.gift-summary h2 {
+  margin-bottom: 8px;
+}
+
+.gift-summary p {
+  margin: 0;
+  color: #475569;
+  line-height: 1.5;
+}
+
+.summary-label {
+  margin-bottom: 8px !important;
+  color: #3563e9 !important;
+  font-size: 13px;
+  font-weight: 800;
+  text-transform: uppercase;
 }
 
 .button-content {
@@ -293,10 +373,43 @@ tbody tr:hover {
   text-align: center;
 }
 
+.bottom-nav {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 10;
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px 16px;
+  background: rgba(255, 255, 255, 0.92);
+  border-top: 1px solid #dfe5ef;
+  backdrop-filter: blur(14px);
+}
+
+.bottom-nav button {
+  min-width: 160px;
+  height: 44px;
+  padding: 0 18px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #475569;
+  cursor: pointer;
+  font-weight: 800;
+}
+
+.bottom-nav button.active {
+  border-color: #172033;
+  background: #172033;
+  color: #ffffff;
+}
+
 @media (max-width: 700px) {
   .page-shell {
     width: min(100% - 20px, 1180px);
-    padding: 20px 0;
+    padding: 20px 0 112px;
   }
 
   .search-panel {
@@ -318,8 +431,18 @@ tbody tr:hover {
     grid-template-columns: 1fr;
   }
 
+  .gift-form {
+    grid-template-columns: 1fr;
+  }
+
+  .primary-action,
   .search-row button {
     width: 100%;
+  }
+
+  .bottom-nav button {
+    min-width: 0;
+    flex: 1;
   }
 
   th,

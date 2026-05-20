@@ -1,5 +1,11 @@
+import json
+import os
+
+from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from openai import OpenAI
+from pydantic import BaseModel
 
 from scrapers.bestbuy_scraper import (
     search_bestbuy,
@@ -30,11 +36,19 @@ app = FastAPI(title="AI Shopping Scraper Backend")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+class GiftFinderRequest(BaseModel):
+    age: str
+    hobbies: str
+    occasion: str
+    budget: str
+    notes: str = ""
 
 
 @app.get("/")
@@ -252,3 +266,114 @@ def test_walmart_firecrawl(q: str):
 def search_walmart_endpoint(q: str):
     products = scrape_walmart_pipeline(q)
     return products
+
+
+@app.post("/gift-finder")
+def gift_finder(request: GiftFinderRequest):
+    # Gift Finder uses AI only to choose a search phrase. The actual shopping
+    # results still come from the existing scraper pipelines.
+    load_dotenv()
+
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        return {
+            "status": "error",
+            "error": "OPENAI_API_KEY is missing. Add it to your backend .env file.",
+            "product_query": None,
+            "explanation": None,
+            "count": 0,
+            "products": [],
+        }
+
+    prompt = f"""
+Choose one practical gift/product idea based on this user information.
+
+Return ONLY valid JSON with this exact shape:
+{{
+  "product_query": "short product search phrase",
+  "explanation": "short explanation for why this gift fits"
+}}
+
+Recipient age: {request.age}
+Hobbies/interests: {request.hobbies}
+Occasion: {request.occasion}
+Budget: {request.budget}
+Additional notes: {request.notes}
+"""
+
+    try:
+        client = OpenAI(api_key=api_key)
+        response = client.responses.create(
+            model="gpt-5-mini",
+            input=prompt,
+            text={"format": {"type": "json_object"}},
+        )
+        gift_data = json.loads(response.output_text)
+    except Exception as error:
+        print(f"Gift Finder OpenAI failed: {error}")
+        return {
+            "status": "error",
+            "error": str(error),
+            "product_query": None,
+            "explanation": None,
+            "count": 0,
+            "products": [],
+        }
+
+    if not isinstance(gift_data, dict):
+        return {
+            "status": "error",
+            "error": "OpenAI returned JSON, but it was not an object.",
+            "product_query": None,
+            "explanation": None,
+            "count": 0,
+            "products": [],
+        }
+
+    product_query = str(gift_data.get("product_query") or "").strip()
+    explanation = str(gift_data.get("explanation") or "").strip()
+
+    if not product_query:
+        return {
+            "status": "error",
+            "error": "OpenAI did not return a product_query.",
+            "product_query": None,
+            "explanation": explanation or None,
+            "count": 0,
+            "products": [],
+        }
+
+    print(f"Gift Finder suggested product query: {product_query}")
+
+    products = []
+
+    # Reuse the existing fallback pipelines instead of duplicating scraping code.
+    for website_name, search_function in [
+        ("BestBuy", search_bestbuy_pipeline),
+        ("Newegg", search_newegg_pipeline),
+        ("Walmart", scrape_walmart_pipeline),
+    ]:
+        try:
+            website_products = search_function(product_query)
+            products.extend(website_products)
+        except Exception as error:
+            print(f"Gift Finder {website_name} search failed: {error}")
+            products.append(
+                {
+                    "website": website_name,
+                    "title": None,
+                    "price": None,
+                    "rating": None,
+                    "review_count": None,
+                    "status": "Failed",
+                    "method": "N/A",
+                }
+            )
+
+    return {
+        "status": "success",
+        "product_query": product_query,
+        "explanation": explanation,
+        "count": len(products),
+        "products": products,
+    }
