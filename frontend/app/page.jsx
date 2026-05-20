@@ -171,8 +171,11 @@ export default function HomePage() {
   return (
     <main className="page-shell">
       <section className="search-panel">
-        <div>
+        <div className="brand-header">
+          <img src="/logo.svg" alt="AI Shopping Scraper logo" className="site-logo" />
           <p className="eyebrow">AI Shopping Scraper</p>
+        </div>
+        <div>
           <h1>Find products across stores</h1>
         </div>
 

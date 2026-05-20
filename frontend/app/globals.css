@@ -34,8 +34,20 @@ input {
   box-shadow: 0 12px 30px rgba(23, 32, 51, 0.08);
 }
 
+.brand-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.site-logo {
+  display: block;
+  width: 192px;
+  height: 48px;
+}
+
 .eyebrow {
-  margin: 0 0 8px;
+  margin: 0;
   color: #3563e9;
   font-size: 14px;
   font-weight: 700;
@@ -289,6 +301,17 @@ tbody tr:hover {
 
   .search-panel {
     padding: 20px;
+  }
+
+  .brand-header {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .site-logo {
+    width: 172px;
+    height: 43px;
   }
 
   .search-row {
